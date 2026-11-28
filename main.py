@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 import traceback
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Request, status, Depends  # noqa: F401 # pylint: disable=W0611
 from fastapi.responses import JSONResponse, RedirectResponse  # noqa: F401
@@ -24,6 +24,7 @@ from app.admin_auth import (
 )
 from app.models.admin import FallbackUtteranceAdmin, UserAdmin
 from app.services.auth_service import get_keycloak_client
+from app.services.keycloak_http import call_with_retry, describe_error, is_unavailable
 from app.routers import (
     meal_router,
     user_router,
@@ -124,14 +125,25 @@ async def admin_oauth_callback(
         )
 
     try:
-        token_data = get_keycloak_client().token(
-            grant_type="authorization_code",
-            code=code,
-            redirect_uri=admin_oauth_redirect_uri(),
-            code_verifier=code_verifier,
+        keycloak_client = get_keycloak_client()
+        pkce_params: dict[str, Any] = {"code_verifier": code_verifier}
+        token_data = await call_with_retry(
+            lambda: keycloak_client.a_token(
+                grant_type="authorization_code",
+                code=code,
+                redirect_uri=admin_oauth_redirect_uri(),
+                **pkce_params,
+            ),
+            operation="admin_code_exchange",
+            idempotent=False,
         )
     except KeycloakError as exc:
-        logger.warning("Admin OAuth code exchange failed: %s", exc)
+        logger.warning("Admin OAuth code exchange failed: %s", describe_error(exc))
+        if is_unavailable(exc):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="auth_server_unavailable",
+            ) from exc
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="admin_token_exchange_failed",

@@ -1,74 +1,112 @@
-from types import SimpleNamespace
+"""Keycloak 관리자 사용자 조회: 토큰 캐시, 401 재발급, 재시도, 내부 주소."""
 
+import httpx
 import pytest
-from keycloak.exceptions import (
-    KeycloakAuthenticationError,
-    KeycloakGetError,
-)
 
-from app.services import auth_service
+from app.config import Config
+from app.services import auth_service, keycloak_http
+
+
+class _Server:
+    def __init__(self, user_statuses: list[int]) -> None:
+        self.user_statuses = list(user_statuses)
+        self.token_calls = 0
+        self.user_calls = 0
+        self.urls: list[str] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.urls.append(str(request.url))
+        if request.url.path.endswith("/protocol/openid-connect/token"):
+            self.token_calls += 1
+            return httpx.Response(
+                200,
+                json={"access_token": f"t{self.token_calls}", "expires_in": 300},
+            )
+        self.user_calls += 1
+        return httpx.Response(self.user_statuses.pop(0), json={})
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch):
+    def install(statuses: list[int]) -> _Server:
+        srv = _Server(statuses)
+        monkeypatch.setattr(
+            keycloak_http,
+            "build_async_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(srv.handler)),
+        )
+        monkeypatch.setattr(
+            auth_service, "build_async_client", keycloak_http.build_async_client
+        )
+        monkeypatch.setattr(
+            auth_service, "_ADMIN_TOKEN_CACHE", keycloak_http.AdminTokenCache()
+        )
+        monkeypatch.setattr(Config, "KC_RETRY_BACKOFF_SECONDS", 0.0)
+        return srv
+
+    return install
 
 
 @pytest.mark.asyncio
-async def test_keycloak_user_exists_returns_true_when_admin_lookup_succeeds(
-    monkeypatch,
-) -> None:
-    async def fake_get_user(*_: object) -> dict[str, object]:
-        return {"id": "keycloak-sub-1"}
-
-    admin_client = SimpleNamespace(a_get_user=fake_get_user)
-    monkeypatch.setattr(auth_service, "get_keycloak_admin_client", lambda: admin_client)
-
-    assert await auth_service.keycloak_user_exists("keycloak-sub-1") is True
+async def test_exists_true_and_token_reused(server) -> None:
+    srv = server([200, 200])
+    assert await auth_service.keycloak_user_exists("s1") is True
+    assert await auth_service.keycloak_user_exists("s2") is True
+    assert srv.token_calls == 1
 
 
 @pytest.mark.asyncio
-async def test_keycloak_user_exists_returns_false_on_not_found(monkeypatch) -> None:
-    async def raise_not_found(*_: object) -> dict[str, object]:
-        raise KeycloakGetError("not found", response_code=404)
-
-    admin_client = SimpleNamespace(a_get_user=raise_not_found)
-    monkeypatch.setattr(auth_service, "get_keycloak_admin_client", lambda: admin_client)
-
-    assert await auth_service.keycloak_user_exists("keycloak-sub-1") is False
+async def test_not_found_false_forbidden_none(server) -> None:
+    server([404, 403])
+    assert await auth_service.keycloak_user_exists("s") is False
+    assert await auth_service.keycloak_user_exists("s") is None
 
 
 @pytest.mark.asyncio
-async def test_keycloak_user_exists_returns_none_on_forbidden(monkeypatch) -> None:
-    async def raise_forbidden(*_: object) -> dict[str, object]:
-        raise KeycloakGetError("forbidden", response_code=403)
-
-    admin_client = SimpleNamespace(a_get_user=raise_forbidden)
-    monkeypatch.setattr(auth_service, "get_keycloak_admin_client", lambda: admin_client)
-
-    assert await auth_service.keycloak_user_exists("keycloak-sub-1") is None
+async def test_401_reissues_token_once(server) -> None:
+    srv = server([401, 200])
+    assert await auth_service.keycloak_user_exists("s") is True
+    assert srv.token_calls == 2
 
 
 @pytest.mark.asyncio
-async def test_keycloak_user_exists_returns_none_on_authentication_failure(
-    monkeypatch,
-) -> None:
-    async def raise_authentication(*_: object) -> dict[str, object]:
-        raise KeycloakAuthenticationError("unauthorized", response_code=401)
-
-    admin_client = SimpleNamespace(a_get_user=raise_authentication)
-    monkeypatch.setattr(auth_service, "get_keycloak_admin_client", lambda: admin_client)
-
-    assert await auth_service.keycloak_user_exists("keycloak-sub-1") is None
+async def test_persistent_401_returns_none_without_loop(server) -> None:
+    srv = server([401, 401])
+    assert await auth_service.keycloak_user_exists("s") is None
+    assert srv.token_calls == 2
 
 
-def test_get_keycloak_admin_client_reuses_default_client_credentials(
-    monkeypatch,
-) -> None:
-    captured: dict[str, object] = {}
+@pytest.mark.asyncio
+async def test_5xx_retried_then_succeeds(server) -> None:
+    srv = server([503, 200])
+    assert await auth_service.keycloak_user_exists("s") is True
+    assert srv.user_calls == 2
 
-    def fake_keycloak_admin(**kwargs: object) -> SimpleNamespace:
-        captured.update(kwargs)
-        return SimpleNamespace()
 
-    monkeypatch.setattr(auth_service, "KeycloakAdmin", fake_keycloak_admin)
+@pytest.mark.asyncio
+async def test_5xx_exhausted_returns_none(server) -> None:
+    srv = server([500, 500])
+    assert await auth_service.keycloak_user_exists("s") is None
+    assert srv.user_calls == 2
 
-    auth_service.get_keycloak_admin_client()
 
-    assert captured["client_id"] == auth_service.Config.KC_CLIENT_ID
-    assert captured["client_secret_key"] == auth_service.Config.KC_CLIENT_SECRET
+@pytest.mark.asyncio
+async def test_expired_cached_token_is_refetched(server, monkeypatch) -> None:
+    srv = server([200, 200])
+    monkeypatch.setattr(Config, "KC_ADMIN_TOKEN_LEEWAY_SECONDS", 1000.0)
+    await auth_service.keycloak_user_exists("s")
+    await auth_service.keycloak_user_exists("s")
+    assert srv.token_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_calls_use_internal_url(server, monkeypatch) -> None:
+    monkeypatch.setattr(Config, "KC_INTERNAL_URL", "http://kc-internal:8080/auth/")
+    srv = server([200])
+    await auth_service.keycloak_user_exists("s")
+    assert all(u.startswith("http://kc-internal:8080/auth/") for u in srv.urls)
+
+
+def test_internal_url_defaults_to_public_url() -> None:
+    assert Config.KC_INTERNAL_URL == Config.KC_SERVER_URL
+    assert auth_service.expected_keycloak_issuer().startswith(Config.KC_SERVER_URL)

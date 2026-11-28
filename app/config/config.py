@@ -101,6 +101,20 @@ class Config:
     # DB 조회·JWT 디코딩 등 나머지 처리 시간을 남겨두기 위해 예산보다 짧게 잡는다.
     # python-keycloak의 timeout 파라미터가 int만 받으므로 초 단위 정수로 둔다.
     KC_HTTP_TIMEOUT_SECONDS = int(os.getenv("KC_HTTP_TIMEOUT_SECONDS", "3"))
+    # 서비스 -> Keycloak 내부 호출 주소(/auth 포함). 비면 KC_SERVER_URL을 그대로 쓴다.
+    # issuer 검증과 사용자에게 보이는 로그인·로그아웃 URL은 항상 KC_SERVER_URL(공개) 기준이다.
+    KC_INTERNAL_URL = (
+        os.getenv("KC_INTERNAL_URL", "").strip().rstrip("/") + "/"
+        if os.getenv("KC_INTERNAL_URL", "").strip()
+        else KC_SERVER_URL
+    )
+    # Keycloak 호출 실패(연결·타임아웃·5xx) 시 추가 재시도 횟수와 대기 시간.
+    KC_RETRY_COUNT = int(os.getenv("KC_RETRY_COUNT", "1"))
+    KC_RETRY_BACKOFF_SECONDS = float(os.getenv("KC_RETRY_BACKOFF_SECONDS", "0.2"))
+    # 관리자 토큰을 만료 이 초만큼 앞서 새로 받는다.
+    KC_ADMIN_TOKEN_LEEWAY_SECONDS = float(
+        os.getenv("KC_ADMIN_TOKEN_LEEWAY_SECONDS", "30")
+    )
     # false면 invalid_grant여도 저장된 토큰을 지우지 않는다(재로그인 안내만 한다).
     KC_TOKEN_PURGE_ENABLED = (
         os.getenv("KC_TOKEN_PURGE_ENABLED", "true").lower() == "true"

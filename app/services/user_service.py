@@ -21,6 +21,7 @@ from kakao_chatbot.response import KakaoResponse
 from app.config import BlockID, Config, logger
 from app.models.users import User
 from app.schemas.user import UserSchema
+from app.services.keycloak_http import call_with_retry
 from app.services.auth_service import (
     get_keycloak_client,
     keycloak_user_exists,
@@ -66,7 +67,11 @@ def _normalize_to_utc(dt: datetime) -> datetime:
 
 def has_active_login_session(user: User) -> bool:
     """저장된 refresh token 기준으로 재로그인 없이 사용 가능한 세션인지 확인합니다."""
-    if not user.keycloak_id or not user.refresh_token or not user.refresh_token_expires_at:
+    if (
+        not user.keycloak_id
+        or not user.refresh_token
+        or not user.refresh_token_expires_at
+    ):
         return False
 
     refresh_expires_at = _normalize_to_utc(user.refresh_token_expires_at)
@@ -79,6 +84,8 @@ def has_active_login_session(user: User) -> bool:
         return False
 
     return True
+
+
 def _coerce_optional_str(value: object) -> str:
     """Keycloak 응답 필드를 문자열로 안전하게 정규화합니다."""
     return value if isinstance(value, str) else ""
@@ -481,9 +488,7 @@ async def find_user(
     if app_user_id:
         conditions.append(User.app_user_id == app_user_id)
 
-    result = await db.execute(
-        select(User).where(or_(*conditions))
-    )
+    result = await db.execute(select(User).where(or_(*conditions)))
     users = result.scalars().all()
 
     if not users:
@@ -493,9 +498,7 @@ async def find_user(
     unique_user_ids = {user.id for user in users}
     if len(unique_user_ids) > 1:
         raise UserIdentityConflictError(
-            message=(
-                "사용자 정보가 충돌 상태입니다. 관리자에게 문의해주세요."
-            )
+            message=("사용자 정보가 충돌 상태입니다. 관리자에게 문의해주세요.")
         )
 
     return users[0]
@@ -545,9 +548,9 @@ async def get_user_info(
     keycloak_client = get_keycloak_client()
 
     try:
-
-        user_info: dict[str, object] = await keycloak_client.a_userinfo(
-            token=access_token
+        user_info: dict[str, object] = await call_with_retry(
+            lambda: keycloak_client.a_userinfo(token=access_token),
+            operation="userinfo",
         )
 
     except KeycloakAuthenticationError as exc:
@@ -577,7 +580,9 @@ async def get_user_info(
         name=_coerce_optional_str(
             user_info.get("username", user_info.get("preferred_username", ""))
         ),
-        preferred_username=_coerce_optional_str(user_info.get("preferred_username", "")),
+        preferred_username=_coerce_optional_str(
+            user_info.get("preferred_username", "")
+        ),
         email=_coerce_optional_str(user_info.get("email", "")),
         email_verified=_coerce_bool(user_info.get("email_verified", False)),
         first_name=_coerce_optional_str(
