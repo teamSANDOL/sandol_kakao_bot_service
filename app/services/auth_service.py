@@ -13,9 +13,9 @@ import jwt
 from jwt import InvalidTokenError
 from diskcache import FanoutCache  # type: ignore[import-untyped]
 from fastapi import HTTPException
-from httpx import AsyncClient, HTTPStatusError, RequestError
-from keycloak import KeycloakAdmin, KeycloakOpenID
-from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError, KeycloakGetError
+from httpx import AsyncClient, HTTPError, HTTPStatusError, RequestError, Response
+from keycloak import KeycloakOpenID
+from keycloak.exceptions import KeycloakError
 from pydantic import HttpUrl, TypeAdapter
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -27,6 +27,14 @@ from app.config import Config, logger
 from app.config.config import CACHE_DIR
 from app.schemas.auth import IssueLinkReq, IssueLinkRes, LoginCallbackReq
 from app.models.users import User
+from app.services.keycloak_http import (
+    SERVER_ERROR_MIN_STATUS,
+    AdminTokenCache,
+    build_async_client,
+    call_with_retry,
+    describe_error,
+    is_unavailable,
+)
 from app.utils.kakao import KakaoError
 from app.utils.security import decrypt_token, encrypt_token
 
@@ -34,9 +42,9 @@ _NONCE_CACHE = FanoutCache(directory=CACHE_DIR, shards=8)
 
 
 def get_keycloak_client() -> KeycloakOpenID:
-    """KeycloakOpenID 인스턴스를 생성합니다 (동기/비동기 메서드 겸용)."""
+    """KeycloakOpenID 인스턴스를 생성합니다 (서비스 -> Keycloak 내부 주소 사용)."""
     return KeycloakOpenID(
-        server_url=Config.KC_SERVER_URL,
+        server_url=Config.KC_INTERNAL_URL,
         realm_name=Config.KC_REALM,
         client_id=Config.KC_CLIENT_ID,
         client_secret_key=Config.KC_CLIENT_SECRET,
@@ -44,51 +52,58 @@ def get_keycloak_client() -> KeycloakOpenID:
     )
 
 
-def get_keycloak_admin_client() -> KeycloakAdmin:
-    """사용자 존재 여부 확인용 KeycloakAdmin 인스턴스를 생성합니다."""
-    return KeycloakAdmin(
-        server_url=Config.KC_SERVER_URL,
-        realm_name=Config.KC_REALM,
-        client_id=Config.KC_CLIENT_ID,
-        client_secret_key=Config.KC_CLIENT_SECRET,
-        timeout=Config.KC_HTTP_TIMEOUT_SECONDS,
-    )
+_ADMIN_TOKEN_CACHE = AdminTokenCache()
+
+
+async def _admin_get_user(token: str, keycloak_sub: str) -> Response:
+    url = f"{Config.KC_INTERNAL_URL}admin/realms/{Config.KC_REALM}/users/{keycloak_sub}"
+
+    async def get() -> Response:
+        async with build_async_client() as client:
+            response = await client.get(
+                url, headers={"Authorization": f"Bearer {token}"}
+            )
+        if response.status_code >= SERVER_ERROR_MIN_STATUS:
+            response.raise_for_status()
+        return response
+
+    return await call_with_retry(get, operation="admin_get_user")
 
 
 async def keycloak_user_exists(keycloak_sub: str) -> bool | None:
     """Keycloak Admin API로 사용자의 존재 여부를 확인합니다.
 
+    관리자 토큰은 캐시를 재사용하고, 401이면 1회 재발급해 다시 시도합니다.
+
     Returns:
-        bool | None: 존재하면 True, 없으면 False, 권한/인증 문제면 None.
+        bool | None: 존재하면 True, 없으면 False, 권한/인증/연결 문제면 None.
     """
-    admin_client = get_keycloak_admin_client()
-
     try:
-        await admin_client.a_get_user(keycloak_sub)
-    except KeycloakAuthenticationError:
-        logger.warning(
-            "Keycloak admin authentication failed while checking user existence for sub=%s",
-            keycloak_sub,
-        )
-        return None
-    except KeycloakGetError as exc:
-        if exc.response_code == Config.HttpStatus.NOT_FOUND:
-            return False
-        if exc.response_code == Config.HttpStatus.FORBIDDEN:
-            logger.warning(
-                "Keycloak admin permission denied while checking user existence for sub=%s",
-                keycloak_sub,
-            )
-            return None
+        token = await _ADMIN_TOKEN_CACHE.get()
+        response = await _admin_get_user(token, keycloak_sub)
+        if response.status_code == Config.HttpStatus.UNAUTHORIZED:
+            await _ADMIN_TOKEN_CACHE.invalidate(token)
+            token = await _ADMIN_TOKEN_CACHE.get()
+            response = await _admin_get_user(token, keycloak_sub)
+    except (HTTPError, KeycloakError) as exc:
         logger.error(
-            "Keycloak admin lookup failed for sub=%s with status=%s",
+            "Keycloak admin lookup failed for sub=%s (%s)",
             keycloak_sub,
-            exc.response_code,
-            exc_info=True,
+            describe_error(exc),
         )
         return None
 
-    return True
+    status_code = response.status_code
+    if status_code == Config.HttpStatus.NOT_FOUND:
+        return False
+    if status_code == Config.HttpStatus.OK:
+        return True
+    logger.warning(
+        "Keycloak admin lookup not usable for sub=%s status=%s",
+        keycloak_sub,
+        status_code,
+    )
+    return None
 
 
 def canonical_json(data: dict[str, Any]) -> str:
@@ -323,7 +338,12 @@ async def request_token_refresh(
 
     try:
         # python-keycloak이 내부에서 /token 엔드포인트를 호출
-        token_data: dict[str, Any] = await kc.a_refresh_token(refresh_token)
+        # refresh token 회전 때문에 요청이 닿은 뒤의 재시도는 위험해 연결 실패만 재시도한다.
+        token_data: dict[str, Any] = await call_with_retry(
+            lambda: kc.a_refresh_token(refresh_token),
+            operation="token_refresh",
+            idempotent=False,
+        )
         logger.debug(
             "Token refresh via Keycloak client succeeded for keycloak_sub=%s",
             keycloak_sub,
@@ -366,6 +386,11 @@ async def request_token_refresh(
                 detail="토큰 갱신이 일시적으로 거부되었습니다.",
             ) from exc
 
+        if is_unavailable(exc):
+            raise HTTPException(
+                status_code=Config.HttpStatus.SERVICE_UNAVAILABLE,
+                detail="인증 서버 연결이 원활하지 않습니다.",
+            ) from exc
         raise HTTPException(
             status_code=Config.HttpStatus.INTERNAL_SERVER_ERROR,
             detail="토큰 갱신 중 서버 오류가 발생했습니다.",
@@ -383,9 +408,7 @@ async def generate_login_link(payload: Payload, client: AsyncClient) -> IssueLin
     """로그인 링크를 auth-relay로부터 발급받습니다."""
     chatbot_user_id = payload.user_id
     if chatbot_user_id is None:
-        raise KakaoError(
-            "사용자 정보를 확인할 수 없습니다. 잠시 후 다시 시도해주세요."
-        )
+        raise KakaoError("사용자 정보를 확인할 수 없습니다. 잠시 후 다시 시도해주세요.")
 
     try:
         callback_url = TypeAdapter(HttpUrl).validate_python(Config.LOGIN_CALLBACK_URL)
@@ -471,7 +494,11 @@ def _normalize_to_utc(dt: datetime) -> datetime:
 
 def _has_active_login_session(user: User) -> bool:
     """기존 매핑이 재로그인 없이 사용 가능한 활성 세션인지 확인합니다."""
-    if not user.keycloak_id or not user.refresh_token or not user.refresh_token_expires_at:
+    if (
+        not user.keycloak_id
+        or not user.refresh_token
+        or not user.refresh_token_expires_at
+    ):
         return False
 
     refresh_expires_at = _normalize_to_utc(user.refresh_token_expires_at)
@@ -533,7 +560,9 @@ async def _has_active_remote_login_session(user: User) -> bool:
     try:
         user.access_token = encrypt_token(str(token_response["access_token"]))
         user.refresh_token = encrypt_token(str(token_response["refresh_token"]))
-        user.access_token_expires_at = get_expiry_datetime(int(token_response["expires_in"]))
+        user.access_token_expires_at = get_expiry_datetime(
+            int(token_response["expires_in"])
+        )
         user.refresh_token_expires_at = get_expiry_datetime(
             int(token_response["refresh_expires_in"])
         )
