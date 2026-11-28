@@ -140,6 +140,13 @@ class Config:
                 "KAKAO_REQUEST_TIMEOUT_SECONDS must be greater than 0 and less than "
                 f"{KAKAO_PLATFORM_TIMEOUT_SECONDS:g}."
             )
+        if not 0 < cls.KC_HTTP_TIMEOUT_SECONDS < cls.KAKAO_REQUEST_TIMEOUT_SECONDS:
+            raise ValueError(
+                "KC_HTTP_TIMEOUT_SECONDS must be greater than 0 and less than "
+                "KAKAO_REQUEST_TIMEOUT_SECONDS."
+            )
+        if not cls.KC_INTERNAL_URL.startswith(("http://", "https://")):
+            raise ValueError("KC_INTERNAL_URL must start with http:// or https://.")
         for name in (
             "DOWNSTREAM_HTTP_TIMEOUT_SECONDS",
             "DOWNSTREAM_HTTP_CONNECT_TIMEOUT_SECONDS",

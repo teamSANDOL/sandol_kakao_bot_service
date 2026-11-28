@@ -19,6 +19,7 @@ def test_config_accepts_request_budget(
     monkeypatch.setattr(Config, "KAKAO_REQUEST_TIMEOUT_SECONDS", timeout)
     monkeypatch.setattr(Config, "DOWNSTREAM_HTTP_TIMEOUT_SECONDS", timeout / 2)
     monkeypatch.setattr(Config, "DOWNSTREAM_HTTP_CONNECT_TIMEOUT_SECONDS", timeout / 4)
+    monkeypatch.setattr(Config, "KC_HTTP_TIMEOUT_SECONDS", timeout / 2)
     Config._validate()
 
 

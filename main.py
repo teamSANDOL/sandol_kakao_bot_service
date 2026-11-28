@@ -126,6 +126,7 @@ async def admin_oauth_callback(
 
     try:
         keycloak_client = get_keycloak_client()
+        # python-keycloak의 a_token은 **extra를 dict로 잘못 타이핑해 dict로 우회 전달한다.
         pkce_params: dict[str, Any] = {"code_verifier": code_verifier}
         token_data = await call_with_retry(
             lambda: keycloak_client.a_token(

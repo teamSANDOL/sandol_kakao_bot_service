@@ -16,8 +16,10 @@ SERVER_ERROR_MIN_STATUS = 500
 
 
 def _root_cause(exc: BaseException) -> BaseException:
-    """python-keycloak이 감싼 연결 예외의 원인(httpx 예외)을 반환합니다."""
-    return exc.__cause__ if exc.__cause__ is not None else exc
+    """python-keycloak 예외면 감싸인 원인(httpx 예외)을, 그 외에는 예외 자신을 반환합니다."""
+    if isinstance(exc, KeycloakError) and exc.__cause__ is not None:
+        return exc.__cause__
+    return exc
 
 
 def _status_of(exc: BaseException) -> int | None:
@@ -46,11 +48,14 @@ def is_unavailable(exc: BaseException) -> bool:
 def is_retriable(exc: BaseException, *, idempotent: bool) -> bool:
     """재시도해도 안전한 실패인지 판단합니다.
 
-    연결 단계 실패는 요청이 서버에 닿기 전이므로 항상 안전하다. 읽기 타임아웃과 5xx는
+    타임아웃은 카카오 응답 예산을 소진하므로 재시도하지 않는다. 즉시 실패하는 연결 오류
+    (연결 거부 등)는 요청이 서버에 닿기 전이라 항상 안전하고, 5xx와 그 밖의 전송 오류는
     서버가 이미 처리했을 수 있어 멱등 호출(idempotent=True)에서만 재시도한다.
     """
     root = _root_cause(exc)
-    if isinstance(root, (httpx.ConnectError, httpx.ConnectTimeout)):
+    if isinstance(root, httpx.TimeoutException):
+        return False
+    if isinstance(root, httpx.ConnectError):
         return True
     if not idempotent:
         return False
@@ -65,11 +70,21 @@ async def call_with_retry(
 ) -> T:
     """Keycloak 호출을 짧게(기본 1회) 재시도합니다."""
     attempts = 1 + max(Config.KC_RETRY_COUNT, 0)
+    started = time.monotonic()
     for attempt in range(1, attempts + 1):
         try:
             return await call()
         except (httpx.HTTPError, KeycloakError) as exc:
             if attempt >= attempts or not is_retriable(exc, idempotent=idempotent):
+                raise
+            # 재시도 한 번이 최대 타임아웃까지 걸려도 카카오 예산 안에 끝나야 한다.
+            worst_case = (
+                time.monotonic()
+                - started
+                + Config.KC_RETRY_BACKOFF_SECONDS
+                + Config.KC_HTTP_TIMEOUT_SECONDS
+            )
+            if worst_case >= Config.KAKAO_REQUEST_TIMEOUT_SECONDS:
                 raise
             logger.warning(
                 "Keycloak %s failed (%s); retry %d/%d",

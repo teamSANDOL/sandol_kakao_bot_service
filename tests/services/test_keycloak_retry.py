@@ -22,8 +22,30 @@ def test_connect_error_retriable_even_when_not_idempotent() -> None:
     assert is_retriable(exc, idempotent=False)
 
 
-def test_read_timeout_only_retriable_when_idempotent() -> None:
-    exc = _connection_error(httpx.ReadTimeout("x"))
+@pytest.mark.parametrize("cause", [httpx.ReadTimeout("x"), httpx.ConnectTimeout("x")])
+def test_timeouts_never_retriable(cause: Exception) -> None:
+    exc = _connection_error(cause)
+    assert not is_retriable(exc, idempotent=False)
+    assert not is_retriable(exc, idempotent=True)
+
+
+def test_direct_httpx_connect_error_is_retriable() -> None:
+    try:
+        raise httpx.ConnectError("x") from OSError("refused")
+    except httpx.ConnectError as exc:
+        assert is_retriable(exc, idempotent=False)
+        assert is_retriable(exc, idempotent=True)
+
+
+def test_direct_httpx_timeout_not_retriable() -> None:
+    try:
+        raise httpx.ReadTimeout("x") from OSError("slow")
+    except httpx.ReadTimeout as exc:
+        assert not is_retriable(exc, idempotent=True)
+
+
+def test_5xx_retriable_only_when_idempotent() -> None:
+    exc = KeycloakPostError("x", response_code=503)
     assert not is_retriable(exc, idempotent=False)
     assert is_retriable(exc, idempotent=True)
 
@@ -62,3 +84,30 @@ async def test_refresh_unavailable_maps_to_503(monkeypatch) -> None:
     with pytest.raises(HTTPException) as info:
         await auth_service.request_token_refresh("rt")
     assert info.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_retry_skipped_when_it_would_exceed_kakao_budget(monkeypatch) -> None:
+    monkeypatch.setattr(Config, "KC_RETRY_BACKOFF_SECONDS", 0.0)
+    monkeypatch.setattr(Config, "KC_HTTP_TIMEOUT_SECONDS", 3)
+    monkeypatch.setattr(Config, "KAKAO_REQUEST_TIMEOUT_SECONDS", 3.0)
+    calls = 0
+
+    async def refused() -> str:
+        nonlocal calls
+        calls += 1
+        raise _connection_error(httpx.ConnectError("x"))
+
+    with pytest.raises(KeycloakConnectionError):
+        await call_with_retry(refused, operation="t")
+    assert calls == 1
+
+
+def test_default_config_passes_validation() -> None:
+    Config._validate()
+
+
+def test_internal_url_without_scheme_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(Config, "KC_INTERNAL_URL", "keycloak:8080/auth/")
+    with pytest.raises(ValueError, match="KC_INTERNAL_URL"):
+        Config._validate()
