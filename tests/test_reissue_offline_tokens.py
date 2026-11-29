@@ -11,6 +11,7 @@ import jwt
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import Config
@@ -220,3 +221,37 @@ async def test_rerun_skips_already_reissued(
 
     assert second["skipped_already_new"] == 1
     assert len(seen) == 1
+
+
+@pytest.mark.asyncio
+async def test_db_write_error_is_counted_and_run_continues(
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old1 = offline_token("kc-1", iss=OLD_ISSUER)
+    await add_user(session_factory, 1, old1)
+    await add_user(session_factory, 2, offline_token("kc-2", iss=OLD_ISSUER))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sub = "kc-1" if "kc-1" in request.content.decode() else "kc-2"
+        return httpx.Response(200, json=ok_body(offline_token(sub, jti="new")))
+
+    patch_keycloak(monkeypatch, handler)
+    real_factory = script.AsyncSessionLocal
+    calls = {"n": 0}
+
+    def flaky() -> AsyncSession:
+        calls["n"] += 1
+        session = real_factory()
+        if calls["n"] == 2:  # 1번째는 대상 조회, 2번째가 첫 쓰기
+            raise OperationalError("UPDATE", {}, Exception("database is locked"))
+        return session
+
+    monkeypatch.setattr(script, "AsyncSessionLocal", flaky)
+
+    result = await script.run(dry_run=False, concurrency=1, issuer=NEW_ISSUER)
+
+    assert result["failed_reasons"] == {"db_write_error": 1}
+    assert result["success"] == 1
+    assert result["orphan_sessions"] == 1
+    assert await stored_refresh(session_factory, 1) == old1

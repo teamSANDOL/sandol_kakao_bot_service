@@ -30,6 +30,7 @@ import httpx
 import jwt
 from jwt import InvalidTokenError
 from sqlalchemy import CursorResult, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Config
 from app.database import AsyncSessionLocal
@@ -40,6 +41,19 @@ from app.utils.security import decrypt_token, encrypt_token
 
 OFFLINE_TOKEN_TYPE = "Offline"  # noqa: S105
 DEFAULT_CONCURRENCY = 2
+# 교환은 성공했지만 DB에 반영하지 못한 건: Keycloak에 쓰이지 않는 offline 세션(고아)이 남는다.
+ORPHAN_KEYS = frozenset(
+    {
+        "skipped_concurrent_update",
+        "failed:db_write_error",
+        "failed:invalid_response",
+        "failed:unparsable_refresh_token",
+        "failed:not_offline_token",
+        "failed:issuer_mismatch",
+        "failed:azp_mismatch",
+        "failed:sub_mismatch",
+    }
+)
 TOKEN_PATH = "protocol/openid-connect/token"  # noqa: S105
 
 
@@ -166,15 +180,19 @@ async def reissue_one(
     values = build_values(body)
     if values is None:
         return "failed:invalid_response"
-    async with write_lock:
-        async with AsyncSessionLocal() as db:
-            # 실행 중 앱이 같은 행을 먼저 갱신했으면 덮어쓰지 않는다.
-            result = await db.execute(
-                update(User)
-                .where(User.id == row_id, User.refresh_token == enc_refresh)
-                .values(**values)
-            )
-            await db.commit()
+    try:
+        async with write_lock:
+            async with AsyncSessionLocal() as db:
+                # 실행 중 앱이 같은 행을 먼저 갱신했으면 덮어쓰지 않는다.
+                result = await db.execute(
+                    update(User)
+                    .where(User.id == row_id, User.refresh_token == enc_refresh)
+                    .values(**values)
+                )
+                await db.commit()
+    except SQLAlchemyError:
+        # sqlite locked 등: 기존 토큰은 그대로이므로 건너뛰고 계속 진행한다.
+        return "failed:db_write_error"
     updated = cast(CursorResult[Any], result).rowcount
     return "success" if updated == 1 else "skipped_concurrent_update"
 
@@ -208,8 +226,15 @@ async def run(*, dry_run: bool, concurrency: int, issuer: str) -> dict[str, Any]
                 async with semaphore:
                     return await reissue_one(client, write_lock, row, issuer)
 
-            for outcome in await asyncio.gather(*(guarded(r) for r in targets)):
-                stats[outcome] += 1
+            outcomes = await asyncio.gather(
+                *(guarded(r) for r in targets), return_exceptions=True
+            )
+            for outcome in outcomes:
+                stats[
+                    "failed:unexpected_error"
+                    if isinstance(outcome, BaseException)
+                    else outcome
+                ] += 1
 
     failed = {k[7:]: v for k, v in stats.items() if k.startswith("failed:")}
     summary = {k: v for k, v in stats.items() if not k.startswith("failed:")}
@@ -219,6 +244,7 @@ async def run(*, dry_run: bool, concurrency: int, issuer: str) -> dict[str, Any]
         **summary,
         "failed": sum(failed.values()),
         "failed_reasons": failed,
+        "orphan_sessions": sum(stats[key] for key in ORPHAN_KEYS),
     }
 
 
