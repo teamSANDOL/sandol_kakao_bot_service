@@ -281,12 +281,6 @@ def extract_keycloak_sub(decrypted_access_token: str) -> str:
         client_matches = audience_matches(aud_claim, Config.KC_CLIENT_ID)
 
     if not client_matches:
-        # logger.debug(
-        #     "Access token client claims do not match expected client_id: azp=%s aud=%s (expected %s)",
-        #     azp_claim,
-        #     aud_claim,
-        #     Config.KC_CLIENT_ID,
-        # )
         raise HTTPException(
             status_code=Config.HttpStatus.UNAUTHORIZED,
             detail="invalid_access_token_audience",
@@ -294,9 +288,6 @@ def extract_keycloak_sub(decrypted_access_token: str) -> str:
 
     keycloak_sub = token_payload.get("sub")
     if not isinstance(keycloak_sub, str) or not keycloak_sub:
-        # logger.debug(
-        #     "Access token missing valid 'sub' claim: %s", token_payload
-        # )
         raise HTTPException(
             status_code=Config.HttpStatus.UNAUTHORIZED,
             detail="missing_access_token_sub",
@@ -351,7 +342,6 @@ async def request_token_refresh(
         return token_data
 
     except KeycloakError as exc:
-        # python-keycloak 공통 예외
         body = (
             exc.response_body.decode()
             if isinstance(exc.response_body, (bytes, bytearray))

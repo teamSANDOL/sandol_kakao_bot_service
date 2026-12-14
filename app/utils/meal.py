@@ -55,7 +55,6 @@ def make_meal_card(meal: MealCard) -> TextCardComponent:
     Args:
         meal (MealCard): 식당 객체
     """
-    # 식사 종류를 한글로 변환하기 위한 딕셔너리
     mealtype_dict = {"lunch": "점심", "dinner": "저녁"}
 
     # 카드 제목 예: "산돌식당(점심)"
@@ -70,7 +69,6 @@ def make_meal_card(meal: MealCard) -> TextCardComponent:
         )
     )
 
-    # 메뉴 리스트를 개행문자로 연결하여 반환
     # "메뉴1\n메뉴2\n메뉴3" 또는 "식단 정보가 없습니다."
     description = "\n".join(meal.menu) if meal.menu else "식단 정보가 없습니다."
 
@@ -752,7 +750,6 @@ async def select_restaurant(
         summarize_menu_contexts(payload.contexts),
     )
     if restaurant_name:
-        # 사용자가 선택한 식당이 있는 경우
         for restaurant in restaurants:
             if restaurant.name == restaurant_name:
                 logger.info(

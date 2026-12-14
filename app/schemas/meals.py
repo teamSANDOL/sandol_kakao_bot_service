@@ -56,7 +56,7 @@ class MealCard(BaseMeal):
         default=None,
         validation_alias=AliasChoices("date", "served_date"),  # 레거시 internal name 지원
     )
-    updated_at: datetime = datetime.now()  # 현재 시간으로 초기화
+    updated_at: datetime = datetime.now()
 
     @property
     def served_date(self) -> date_type | None:

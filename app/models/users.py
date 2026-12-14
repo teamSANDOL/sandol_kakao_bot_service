@@ -7,12 +7,11 @@ from sqlalchemy import (
     String,
     Text,
     DateTime,
-    Boolean,  # Boolean 추가
+    Boolean,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-# Base는 app/database.py 등에서 임포트해야 합니다.
 from app.database import Base
 
 
@@ -57,18 +56,15 @@ class User(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    # --- User 모델에서 가져온 필드 ---
-    app_user_id: Mapped[str | None] = mapped_column(  # Nullable로 변경 (User 모델 참조)
+    app_user_id: Mapped[str | None] = mapped_column(
         String(64), unique=True, nullable=True
     )
-    kakao_admin: Mapped[bool] = mapped_column(  # User 모델 참조
+    kakao_admin: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
 
-    # --- 테이블 제약 조건 ---
     __table_args__ = (
         UniqueConstraint("keycloak_id", name="uq_keycloak_id"),
-        # 필요 시 다른 Unique Constraint 추가 가능 (예: kakao_id, app_user_id 등)
         UniqueConstraint("kakao_id", name="uq_kakao_id"),
         UniqueConstraint("app_user_id", name="uq_app_user_id"),
     )

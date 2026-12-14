@@ -41,10 +41,6 @@ async def search_empty_classroom_by_time(
         },
     )
     response.raise_for_status()
-    # logger.debug(
-    #     f"Response from search_empty_classroom_by_time: {response.status_code}\n"
-    #     f"{json.dumps(response.json(), ensure_ascii=False, indent=2)}"
-    # )
     adapter = TypeAdapter(List[EmptyClassroomInfo])
     return adapter.validate_python(response.json())
 
@@ -78,10 +74,6 @@ async def search_empty_classroom_by_period(
         },
     )
     response.raise_for_status()
-    # logger.debug(
-    #     f"Response from search_empty_classroom_by_period: {response.status_code}\n"
-    #     f"{json.dumps(response.json(), ensure_ascii=False, indent=2)}"
-    # )
     adapter = TypeAdapter(List[EmptyClassroomInfo])
     return adapter.validate_python(response.json())
 

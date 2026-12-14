@@ -6,11 +6,9 @@ from typing import Optional
 
 from kakao_chatbot.response import QuickReply, ActionEnum
 
-# 도움말 QuickReply
 HELP = QuickReply(label="도움말", message_text="도움말")
 
 
-# 블록 ID 관리
 class BlockID(str, Enum):
     """카카오 OpenBuilder 블록 ID 상수 모음입니다."""
 
@@ -48,7 +46,6 @@ def get_cafeteria_register_quick_replies(
             }
             qr_list.append(qr)
         return qr_list
-    # 식당 이름이 없는 경우, 기본 QuickReply 리스트를 반환합니다.
     return CAFETERIA_REGISTER_QUICK_REPLIES
 
 

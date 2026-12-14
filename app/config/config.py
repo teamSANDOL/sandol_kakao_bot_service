@@ -12,7 +12,6 @@ from pytz import timezone
 
 from app.validators.redirects import normalize_optional_relative_path
 
-# 환경 변수 로딩
 load_dotenv()
 
 CONFIG_DIR = os.path.dirname(__file__)
@@ -21,16 +20,14 @@ CACHE_DIR = os.getenv("CACHE_DIR", DEFAULT_CACHE_DIR)
 # 카카오 플랫폼이 일반 스킬 응답을 기다리는 상한이며 서버 처리 예산과 구분한다.
 KAKAO_PLATFORM_TIMEOUT_SECONDS = 5.0
 
-# 로깅 설정
 logger = logging.getLogger("sandol_kakao_bot_service")
-logger.setLevel(logging.DEBUG)  # 모든 로그 기록
+logger.setLevel(logging.DEBUG)
 
 console_handler = logging.StreamHandler()
 if os.getenv("DEBUG", "False").lower() == "true":
-    console_handler.setLevel(logging.DEBUG)  # DEBUG 이상 출력
+    console_handler.setLevel(logging.DEBUG)
 else:
-    # DEBUG 모드가 아닐 때는 INFO 이상만 출력
-    console_handler.setLevel(logging.INFO)  # INFO 이상만 출력
+    console_handler.setLevel(logging.INFO)
 console_formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
 console_handler.setFormatter(console_formatter)
 

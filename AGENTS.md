@@ -16,9 +16,7 @@
 3. 의도된 실패는 `KakaoError` 계열로 처리하고 전역 핸들러에서 Kakao 응답으로 변환합니다.
 
 ## 프로젝트 핵심 맥락
-- 카카오 OpenBuilder 연동 FastAPI 챗봇 서버입니다.
 - 주요 스택: Python 3.11, FastAPI, SQLAlchemy Async, httpx, kakao-chatbot.
-- 핵심 제약: 카카오 사용자 응답은 JSON으로 반환되어야 하며, 실패 케이스도 사용자에게 전달 가능한 형태를 유지해야 합니다.
 
 ## 실행/검증 명령어
 
@@ -47,9 +45,6 @@ uv run mypy app/routers/meal.py
 ```
 
 ### 테스트
-- 현재 저장소에 테스트 파일이 없습니다.
-- 테스트 추가 시 아래 패턴을 사용하세요.
-
 ```bash
 uv run pytest
 uv run pytest tests/test_example.py
@@ -139,10 +134,10 @@ async def endpoint(
 
 ### Kakao 친화 에러
 - 사용자 의도 오류는 `KakaoError` 계열로 처리합니다.
-- 인증 유도는 `NotAuthorizedError`, `LoginRequiredError`를 사용합니다.
+- 인증 유도는 `NotAuthenticated`, `LoginRequiredError`를 사용합니다. 식별자 충돌은 `UserIdentityConflictError`입니다.
 
 ### 전역 예외 처리
-- `main.py` 전역 핸들러가 `KakaoError/NotAuthorizedError/LoginRequiredError`를 우선 처리합니다.
+- `main.py` 전역 핸들러가 `KakaoError/NotAuthenticated/LoginRequiredError/UserIdentityConflictError`를 우선 처리합니다.
 - 일반 예외는 로깅 후 `error_message(...)` 기반 Kakao 응답으로 변환됩니다.
 - 카카오 스킬 엔드포인트는 사용자 단에서 4xx/5xx가 무시되므로, 사용자 노출 실패는 Kakao 응답 등을 활용하여 HTTP 200으로 반환합니다.
 - 단, 내부 콜백/헬스체크 등 비-카카오 엔드포인트는 HTTP 상태코드 기반 응답을 사용할 수 있습니다.
@@ -174,8 +169,6 @@ async def endpoint(
 
 ## 환경 변수 가이드
 - 기준 파일: `.env.example`
-- 루트 compose에서는 Keycloak의 `KC_HOSTNAME`을 루트 `.env`의 `SERVICE_DOMAIN`으로 관리합니다.
-- `SERVICE_DOMAIN`이라는 공통 이름을 쓰는 이유는 같은 도메인 값을 다른 서비스 설정에서도 재사용할 수 있게 하기 위해서입니다.
 - 핵심 항목: `BASE_URL`, `DATABASE_URL`, `AUTH_RELAY_URL`, `MEAL_SERVICE_URL`, `STATIC_INFO_SERVICE_URL`, `NOTICE_SERVICE_URL`, `CLASSROOM_TIMETABLE_SERVICE_URL`
 - 인증/보안 항목: `KC_SERVER_URL`, `KC_CLIENT_ID`, `KC_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `RELAY_CLIENT_SECRETS`, `RELAY_ISSUE_LINK_SECRET`
 - 운영 시크릿은 절대 하드코딩/로그 출력하지 않습니다.
@@ -190,10 +183,6 @@ async def endpoint(
 - 변경 중: `KakaoResponse().get_dict()` 기반 응답 포맷 유지.
 - 변경 후: 최소 `ruff check`, 필요 시 `mypy`, 실행 영향 시 수동 시나리오 점검.
 - 테스트 추가 시: `uv run pytest <file>::<test_name>` 형태의 단일 재현 경로를 문서화.
-
-## Cursor / Copilot 규칙 반영
-- `.cursor/rules/`, `.cursorrules`, `.github/copilot-instructions.md`는 현재 저장소에서 확인되지 않았습니다.
-- 이후 추가되면 이 문서에 우선순위/충돌 규칙을 즉시 반영하세요.
 
 ## 절대 금지
 - 카카오 응답 스키마를 깨는 임의 JSON 반환.
