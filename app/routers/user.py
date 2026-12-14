@@ -84,12 +84,11 @@ async def get_login_link(
     response_description="처리 성공 시 User ID 반환",
 )
 async def login_callback(
-    data: LoginCallbackReq,  # Pydantic 모델로 요청 본문 받기
+    data: LoginCallbackReq,
     db: Annotated[AsyncSession, Depends(get_db)],
     x_relay_signature: str | None = Header(default=None),
 ):
     """로그인 콜백을 처리하고, 콜백에 포함된 토큰을 이용해 Keycloak 사용자 매핑을 수행합니다."""
-    # 암호화여부를 명시적으로 나타내기 위해 변수명 변경
     decrypted_access_token = data.relay_access_token
     decrypted_refresh_token = data.offline_refresh_token
 
@@ -132,11 +131,11 @@ async def login_callback(
             db=db,
             kakao_id=data.chatbot_user_id,
             keycloak_sub=keycloak_sub,
-            decrypted_access_token=decrypted_access_token,  # 암호화되지 않은 토큰 전달
-            decrypted_refresh_token=decrypted_refresh_token,  # 암호화되지 않은 토큰 전달
+            decrypted_access_token=decrypted_access_token,
+            decrypted_refresh_token=decrypted_refresh_token,
             expires_in=data.expires_in,
             refresh_expires_in=data.refresh_expires_in,
-            plusfriend_user_key=None,  # 필요 시 값 전달
+            plusfriend_user_key=None,
         )
         logger.info(
             "Keycloak login processed successfully for User ID: %s, "

@@ -54,7 +54,6 @@ async def fetch_latest_meals(
         raise
     list_data = response.json().get("data", [])
 
-    # Pydantic 모델을 사용하여 JSON 데이터를 직접 변환
     logger.debug(f"Fetched meals: {list_data}")
     return [MealResponse.model_validate(item) for item in list_data]
 

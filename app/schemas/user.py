@@ -16,8 +16,6 @@ class KeycloakResourceAccess(BaseModel):
     # 예: {"account": {"roles": ["manage-account", ...]}, "sandol-meal-service": {"roles": ["meal_admin"]}}
     account: Optional[Dict[str, List[str]]] = None
 
-    # Pydantic v2에서는 Extra='allow' 또는 동적 필드명 처리 필요
-    # 여기서는 일반성을 위해 extra='allow' 사용
     class Config:
         """정의되지 않은 리소스 접근 키를 허용합니다."""
 

@@ -25,7 +25,7 @@ class Notice(BaseModel):
     class Config:
         """Pydantic 설정."""
 
-        allow_population_by_field_name = True  # 역직렬화 시 필드명 사용 허용
+        allow_population_by_field_name = True
 
 
 class NoticeResponse(BaseModel):

@@ -97,7 +97,7 @@ def make_empty_classroom_component(
     empty_classrooms.empty_classrooms_by_floor = dict(
         sorted(
             classrooms_by_floor.items(),
-            key=lambda x: x[0],  # int 기준 정렬
+            key=lambda x: x[0],
         )
     )
 
@@ -202,7 +202,6 @@ def make_empty_classroom_detail_component(
     if not empty_classrooms.empty_classrooms_by_floor:
         raise KakaoError(f"{empty_classrooms.building}에 빈 강의실이 없습니다.")
 
-    # key를 int로 변환해서 정렬
     sorted_floors = sorted(
         ((int(k), v) for k, v in empty_classrooms.empty_classrooms_by_floor.items()),
         key=lambda x: x[0],

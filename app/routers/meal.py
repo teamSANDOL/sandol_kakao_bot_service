@@ -107,14 +107,11 @@ async def meal_view(  # noqa: C901, PLR0912
     """
     logger.info("식단 정보 조회 요청 수신: kakao_id=%s", payload.user_request.user.id)
 
-    # payload에서 Cafeteria 값 추출
-    cafeteria = payload.action.detail_params.get("Cafeteria")  # 학식 이름
+    cafeteria = payload.action.detail_params.get("Cafeteria")
     target_cafeteria = extract_text_value(getattr(cafeteria, "value", None))
 
-    # 식단 정보를 가져옵니다.
     meal_list = await fetch_meals_for_date(client, datetime.now(Config.TZ).date())
 
-    # cafeteria 값이 있을 경우 해당 식당 정보로 필터링
     if target_cafeteria:
         logger.debug("식단 정보 필터링: target_cafeteria=%s", target_cafeteria)
         meals = list(filter(lambda x: x.restaurant_name == target_cafeteria, meal_list))
@@ -141,13 +138,10 @@ async def meal_view(  # noqa: C901, PLR0912
                 meal.meal_type,
             )
 
-    # 점심과 저녁 메뉴를 담은 Carousel 생성
     lunch_carousel, dinner_carousel = make_meal_cards(lunch, dinner)
 
     response = KakaoResponse()
 
-    # 점심과 저녁 메뉴 Carousel을 SkillList에 추가
-    # 비어있는 Carousel을 추가하지 않음
     if not lunch_carousel.is_empty:
         response.add_component(lunch_carousel)
     if not dinner_carousel.is_empty:
@@ -156,8 +150,6 @@ async def meal_view(  # noqa: C901, PLR0912
         logger.debug("식단 정보가 없습니다: kakao_id=%s", payload.user_request.user.id)
         response.add_component(SimpleTextComponent("식단 정보가 없습니다."))
 
-    # 퀵리플라이 추가
-    # 현재 선택된 식단을 제외한 다른 식당을 퀵리플라이로 추가
     if target_cafeteria:
         response.add_quick_reply(
             label="모두 보기",
@@ -228,7 +220,6 @@ async def meal_restaurant(
             .get_dict()
         )
 
-    # 식당 정보를 가져옵니다.
     result = await fetch_restaurant_by_name(restaurant_name, client)
     if not result:
         logger.error(
@@ -460,7 +451,6 @@ async def meal_delete(
         summarize_menu_contexts(payload.contexts),
     )
 
-    # meal_type에 해당하는 메뉴 리스트를 불러와 퀵리플라이로 반환
     memu_list = extract_menu(payload.contexts, f"{meal_type}_menu", restaurant.name)
     if not memu_list:
         logger.warning(
@@ -868,7 +858,6 @@ async def meal_register(
         menu_list,
         summarize_menu_contexts(contexts),
     )
-    # 등록된 식단 정보를 다시 불러와 카드를 생성
     lunch_menu = (
         extract_menu(contexts, "lunch_menu", restaurant.name)
         if has_menu_context(contexts, "lunch_menu", restaurant.name)
@@ -950,7 +939,6 @@ async def meal_submit(  # noqa: C901
     Returns:
         str: 확정된 식단 정보를 반환합니다.
     """
-    # 요청을 받아 Payload 객체로 변환 및 사용자의 ID로 등록된 식당 객체를 불러옴
     logger.info(
         "식단 확정 요청 수신: user_id=%s, restaurant_id=%s, "
         "restaurant_name=%s, contexts_before=%s",
@@ -1014,7 +1002,6 @@ async def meal_submit(  # noqa: C901
         ],
     )
 
-    # 식당 정보를 확정 등록
     results = await asyncio.gather(
         *(
             post_meal(meal_type, menu, restaurant.id, client)
@@ -1031,7 +1018,6 @@ async def meal_submit(  # noqa: C901
         [repr(result) for result in results],
     )
 
-    # 예외 여부 확인 및 메시지 작성
     errors = []
     for (meal_type, _, _), result in zip(menus_to_submit, results, strict=False):
         if isinstance(result, Exception):
@@ -1060,7 +1046,6 @@ async def meal_submit(  # noqa: C901
             .get_dict()
         )
 
-    # 확정된 식당 정보를 다시 불러와 카드를 생성
     latest_meals: list[MealResponse] = await fetch_latest_meals(client, restaurant.id)
     logger.info(
         "식단 확정 후 최신 식단 조회 완료: user_id=%s, restaurant_id=%s, "
@@ -1074,7 +1059,6 @@ async def meal_submit(  # noqa: C901
     dinner = [meal for meal in latest_meals if meal.meal_type == MealType.dinner]
     lunch_carousel, dinner_carousel = make_meal_cards(lunch, dinner)
 
-    # 응답 생성
     response = KakaoResponse()
     submit_message = SimpleTextComponent(
         "식단 정보가 아래 내용으로 확정 등록되었습니다."

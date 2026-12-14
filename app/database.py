@@ -18,7 +18,6 @@ def _json_serializer(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False)
 
 
-# 비동기 SQLAlchemy 엔진 생성
 # SQLite 기본 busy timeout(5초)이 카카오 응답 제한(4초 예산)보다 길어,
 # DB가 잠기면 응답이 지연된다. sqlite URL일 때만 2초로 줄인다.
 _connect_args: dict[str, Any] = (
@@ -39,7 +38,6 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False,
 )
 
-# Base 클래스 생성
 Base = declarative_base()
 
 

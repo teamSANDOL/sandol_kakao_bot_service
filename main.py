@@ -58,14 +58,12 @@ async def lifespan(app: FastAPI):
         },
     )
 
-    # 애플리케이션 시작 시 데이터베이스 테이블 생성
     if Config.debug:
         logger.debug("Debug 모드: 데이터베이스 initialization 시작")
         await init_db()
 
-    yield  # FastAPI가 실행 중인 동안 유지됨
+    yield
 
-    # 애플리케이션 종료 시 로그 출력
     logger.info("🛑 서비스 종료: 정리 작업 완료")
 
 
@@ -246,7 +244,6 @@ async def http_exception_handler(request: Request, exc: Exception | HTTPExceptio
     if is_internal_route(request):
         return _build_internal_error_response(exc)
 
-    # 예외 처리 시 로그 남기기
     logger.error(
         "Exception occurred: %s\n%s"
         % (exc, "".join(traceback.format_tb(exc.__traceback__)))

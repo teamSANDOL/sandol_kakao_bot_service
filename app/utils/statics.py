@@ -41,7 +41,6 @@ def make_org_group_list(
         4  # ListCard에 들어갈 최대 아이템 개수, CarouselComponent 사용 시 4개가 최대
     )
 
-    # 5개 이하일 경우, 하나의 ListCardComponent로 처리
     # PLR2004 규칙을 비활성화합니다.
     # pylint: disable=PLR2004
 
@@ -53,9 +52,8 @@ def make_org_group_list(
         target_list = [
             ListCardComponent(header=group.name)
             for _ in range((len(target_group) + chunk_size - 1) // chunk_size)
-        ]  # 4개씩 담을 ListCardComponent들 생성
+        ]
 
-    # 모든 unit을 순회하면서 적절한 ListCardComponent에 추가
     for idx, unit in enumerate(target_group):
         if isinstance(unit, OrganizationGroup):
             target_list[idx // chunk_size].add_item(
@@ -75,7 +73,7 @@ def make_org_group_list(
 
     return (
         target_list[0] if len(target_group) <= 5 else CarouselComponent(*target_list)
-    )  # 5개 이하일 경우 ListCardComponent 반환, 그 외에는 CarouselComponent 반환
+    )
 
 
 def make_image_components(
@@ -149,10 +147,8 @@ def phone_number_format(phone_number: str) -> str:
     if not phone_number:
         return ""
 
-    # 전화번호에서 숫자만 추출
     phone_number = re.sub(r"[^0-9]", "", phone_number)
 
-    # 전화번호 길이에 따라 형식을 변환
     if len(phone_number) == 9:
         return f"{phone_number[:2]}-{phone_number[2:5]}-{phone_number[5:]}"
     if len(phone_number) == 10:

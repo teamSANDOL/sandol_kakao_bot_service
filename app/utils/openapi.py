@@ -45,7 +45,6 @@ def create_openapi_extra(
                 "group_name": {"type": "string"},
             },
         },
-        # detail_params를 그대로 default로 설정
         "default": detail_params,
     }
     default_params = {}
@@ -55,7 +54,6 @@ def create_openapi_extra(
     client_extra_schema = {
         "type": "object",
         "additionalProperties": {"type": "string"},
-        # client_extra를 그대로 default로 설정
         "default": client_extra,
     }
 
@@ -84,7 +82,6 @@ def create_openapi_extra(
                 },
             },
         },
-        # contexts를 그대로 default로 설정
         "default": contexts,
     }
 
